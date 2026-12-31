@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,6 +47,8 @@ fun MirrorViewport(
 ) {
     val imageBitmap = bitmap.asImageBitmap()
     val aspect = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()
+    var lastTouchX by remember { mutableIntStateOf(0) }
+    var lastTouchY by remember { mutableIntStateOf(0) }
 
     Box(
         modifier = modifier
@@ -50,10 +56,7 @@ fun MirrorViewport(
             .fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        val sizeModifier = when (val scale = zoomMode.scale) {
-            null -> Modifier.aspectRatio(aspect)
-            else -> Modifier.aspectRatio(aspect)
-        }
+        val sizeModifier = Modifier.aspectRatio(aspect)
 
         Canvas(
             modifier = sizeModifier
@@ -65,24 +68,28 @@ fun MirrorViewport(
                                 size.width.toFloat(), size.height.toFloat(),
                                 bitmap.width, bitmap.height
                             )
+                            lastTouchX = dx
+                            lastTouchY = dy
                             onHoverCoord(dx, dy)
                             onPress(dx, dy)
                             val released = tryAwaitRelease()
-                            onRelease(dx, dy)
-                            if (!released) onRelease(dx, dy)
+                            onRelease(lastTouchX, lastTouchY)
+                            if (!released) onRelease(lastTouchX, lastTouchY)
                         }
                     )
                 }
                 .pointerInput(bitmap.width, bitmap.height, touchEnabled, zoomMode) {
                     detectDragGestures(
-                        onDragEnd = { onRelease(0, 0) },
-                        onDragCancel = { onRelease(0, 0) },
+                        onDragEnd = { onRelease(lastTouchX, lastTouchY) },
+                        onDragCancel = { onRelease(lastTouchX, lastTouchY) },
                         onDrag = { change, _ ->
                             val (dx, dy) = toDeviceCoords(
                                 change.position.x, change.position.y,
                                 size.width.toFloat(), size.height.toFloat(),
                                 bitmap.width, bitmap.height
                             )
+                            lastTouchX = dx
+                            lastTouchY = dy
                             onHoverCoord(dx, dy)
                             onDrag(dx, dy)
                         }
