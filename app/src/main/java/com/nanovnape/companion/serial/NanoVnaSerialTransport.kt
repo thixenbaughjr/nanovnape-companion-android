@@ -56,6 +56,14 @@ class NanoVnaSerialController(
 
     fun currentState(): ConnectionState = state
 
+    fun isSessionOpen(): Boolean = session?.isOpen == true
+
+    fun readChunk(buffer: ByteArray, timeoutMs: Int = 50): Int {
+        val port = session ?: return -1
+        if (!port.isOpen) return -1
+        return port.read(buffer, timeoutMs)
+    }
+
     fun enumerateDevices(includeAllPorts: Boolean = false): List<UsbSerialDeviceInfo> {
         val all = provider.listDevices(includeAllPorts = true)
         return if (includeAllPorts) {
