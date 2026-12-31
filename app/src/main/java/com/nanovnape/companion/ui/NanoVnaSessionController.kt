@@ -7,6 +7,7 @@ import android.hardware.usb.UsbDevice
 import android.net.Uri
 import com.nanovnape.companion.diagnostics.ActivityLogBuffer
 import com.nanovnape.companion.export.PngExporter
+import com.nanovnape.companion.export.SafTouchstoneExporter
 import com.nanovnape.companion.export.SweepData
 import com.nanovnape.companion.export.TouchstoneExporter
 import com.nanovnape.companion.serial.ConnectionState
@@ -54,6 +55,8 @@ class NanoVnaSessionController(
         sendLine = { line -> serial.sendCommand("$line\r") },
         nowMs = nowMs
     )
+
+    private var pendingTouchstoneTwoPort: Boolean? = null
 
     fun refreshDevices(includeAllPorts: Boolean = false) {
         val found = serial.enumerateDevices(includeAllPorts)
@@ -154,6 +157,10 @@ class NanoVnaSessionController(
         updateState { copy(statusMessage = "PNG export failed") }
     }
 
+    fun beginTouchstoneExport(twoPort: Boolean) {
+        pendingTouchstoneTwoPort = twoPort
+    }
+
     fun formatTouchstone(sweep: SweepData, twoPort: Boolean): String {
         val wasLive = _uiState.value.liveRefresh
         serial.prepareForExportAndDiscard()
@@ -162,6 +169,19 @@ class NanoVnaSessionController(
         } finally {
             if (wasLive) serial.resumeAfterExport()
         }
+    }
+
+    fun exportPendingTouchstone(uri: Uri, sweep: SweepData): Result<Unit> = runCatching {
+        val twoPort = pendingTouchstoneTwoPort ?: false
+        val text = formatTouchstone(sweep, twoPort)
+        SafTouchstoneExporter.writeToUri(context, uri, text)
+        log("Exported ${SafTouchstoneExporter.suggestedFileName(twoPort)} to $uri")
+        updateState { copy(statusMessage = "Touchstone exported") }
+    }.onFailure { err ->
+        log("Touchstone export failed: ${err.message}")
+        updateState { copy(statusMessage = "Touchstone export failed") }
+    }.also {
+        pendingTouchstoneTwoPort = null
     }
 
     private fun canSendTouch(st: SessionUiState): Boolean =
