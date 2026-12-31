@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.hardware.usb.UsbDevice
 import android.net.Uri
 import com.nanovnape.companion.diagnostics.ActivityLogBuffer
+import com.nanovnape.companion.export.NanoVnaSweepParser
 import com.nanovnape.companion.export.PngExporter
 import com.nanovnape.companion.export.SafTouchstoneExporter
 import com.nanovnape.companion.export.SweepData
@@ -41,6 +42,8 @@ data class SessionUiState(
     val zoomMode: ZoomMode = ZoomMode.FIT,
     val hoverX: Int = 0,
     val hoverY: Int = 0,
+    val frameSeq: Long = 0L,
+    val hasSweepData: Boolean = false,
     val statusMessage: String = "Ready",
     val logs: List<String> = emptyList()
 )
@@ -67,6 +70,10 @@ class NanoVnaSessionController(
     ).apply {
         eraseColor(Color.BLACK)
     }
+        private set
+
+    @Volatile
+    var latestSweepData: SweepData? = null
         private set
 
     private val serial = NanoVnaSerialController(
@@ -196,9 +203,38 @@ class NanoVnaSessionController(
         pendingTouchstoneTwoPort = twoPort
     }
 
-    fun formatTouchstone(sweep: SweepData, twoPort: Boolean): String {
+    fun captureSweepData(twoPort: Boolean = false): Result<SweepData> = runCatching {
         val wasLive = _uiState.value.liveRefresh
-        serial.prepareForExportAndDiscard()
+        check(serial.prepareForExportAndDiscard()) { "Serial session is not open" }
+        try {
+            val freqText = readCommandOutput("frequencies\r", budgetMs = 2500L)
+            val s11Text = readCommandOutput("data 0\r", budgetMs = 2500L)
+            val s21Text = if (twoPort) readCommandOutput("data 1\r", budgetMs = 2500L) else null
+            val sweep = NanoVnaSweepParser.buildSweepData(
+                frequenciesOutput = freqText,
+                data0Output = s11Text,
+                data1Output = s21Text,
+                requireTwoPort = twoPort
+            ).getOrThrow()
+            latestSweepData = sweep
+            updateState {
+                copy(
+                    hasSweepData = true,
+                    statusMessage = "Captured ${sweep.frequenciesHz.size} pts"
+                )
+            }
+            sweep
+        } finally {
+            if (wasLive) serial.resumeAfterExport()
+        }
+    }.onFailure { err ->
+        log("Sweep capture failed: ${err.message}")
+        updateState { copy(statusMessage = "Sweep capture failed") }
+    }
+
+    fun formatTouchstone(sweep: SweepData, twoPort: Boolean, pauseSerial: Boolean = true): String {
+        val wasLive = pauseSerial && _uiState.value.liveRefresh
+        if (pauseSerial) serial.prepareForExportAndDiscard()
         return try {
             if (twoPort) TouchstoneExporter.formatS2p(sweep) else TouchstoneExporter.formatS1p(sweep)
         } finally {
@@ -206,9 +242,14 @@ class NanoVnaSessionController(
         }
     }
 
-    fun exportPendingTouchstone(uri: Uri, sweep: SweepData): Result<Unit> = runCatching {
+    fun exportPendingTouchstone(
+        uri: Uri,
+        sweep: SweepData? = latestSweepData,
+        pauseSerial: Boolean = false
+    ): Result<Unit> = runCatching {
+        val targetSweep = checkNotNull(sweep) { "No sweep data available to export" }
         val twoPort = pendingTouchstoneTwoPort ?: false
-        val text = formatTouchstone(sweep, twoPort)
+        val text = formatTouchstone(targetSweep, twoPort, pauseSerial = pauseSerial)
         SafTouchstoneExporter.writeToUri(context, uri, text)
         log("Exported ${SafTouchstoneExporter.suggestedFileName(twoPort)} to $uri")
         updateState { copy(statusMessage = "Touchstone exported") }
@@ -217,6 +258,21 @@ class NanoVnaSessionController(
         updateState { copy(statusMessage = "Touchstone export failed") }
     }.also {
         pendingTouchstoneTwoPort = null
+    }
+
+    private fun readCommandOutput(cmd: String, budgetMs: Long = 2500L): String {
+        serial.sendCommand(cmd)
+        val out = StringBuilder()
+        val buf = ByteArray(1024)
+        val deadline = nowMs() + budgetMs
+        while (nowMs() < deadline) {
+            val n = serial.readChunk(buf, timeoutMs = 100)
+            if (n > 0) {
+                out.append(String(buf, 0, n, Charsets.US_ASCII))
+                if (out.contains("ch>")) break
+            }
+        }
+        return out.toString()
     }
 
     private fun startReaderLoop() {
@@ -285,6 +341,8 @@ class NanoVnaSessionController(
             withContext(Dispatchers.Main) {
                 syncBitmapDimensions(model.width, model.height)
                 framebufferBitmap.setPixels(pixels, 0, model.width, 0, 0, model.width, model.height)
+                updateState { copy(frameSeq = frameSeq + 1L) }
+                updateState { copy(frameSeq = frameSeq + 1L) }
                 if (modelChanged) {
                     log("Detected display model ${model.name} (${model.width}x${model.height})")
                 }
