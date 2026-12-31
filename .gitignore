@@ -22,3 +22,6 @@ gen/
 out/
 proguard/
 *.log
+app/build/
+.idea/
+.kotlin/
