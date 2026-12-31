@@ -3,7 +3,9 @@ package com.nanovnape.companion
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.nanovnape.companion.export.SafTouchstoneExporter
+import com.nanovnape.companion.export.SweepData
 import com.nanovnape.companion.serial.AndroidUsbSerialPortProvider
 import com.nanovnape.companion.serial.UsbPermissionCoordinator
 import com.nanovnape.companion.ui.MirrorViewport
@@ -47,6 +51,40 @@ class MainActivity : ComponentActivity() {
                             onPermissionResult = controller::onUsbPermissionResult,
                             onDeviceDetached = { controller.onUsbDetached() }
                         )
+                    }
+
+                    val exportS1pLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.CreateDocument("text/plain")
+                    ) { uri ->
+                        if (uri != null) {
+                            val sweep = SweepData(frequenciesHz = emptyList(), s11 = emptyList())
+                            controller.exportPendingTouchstone(uri, sweep).onFailure {
+                                Toast.makeText(
+                                    applicationContext,
+                                    it.message ?: "S1P export failed",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+
+                    val exportS2pLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.CreateDocument("text/plain")
+                    ) { uri ->
+                        if (uri != null) {
+                            val sweep = SweepData(
+                                frequenciesHz = emptyList(),
+                                s11 = emptyList(),
+                                s21 = emptyList()
+                            )
+                            controller.exportPendingTouchstone(uri, sweep).onFailure {
+                                Toast.makeText(
+                                    applicationContext,
+                                    it.message ?: "S2P export failed",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
                     }
 
                     DisposableEffect(permissionCoordinator) {
@@ -70,20 +108,45 @@ class MainActivity : ComponentActivity() {
                             OutlinedButton(onClick = { controller.disconnect() }) { Text("Disconnect") }
                             OutlinedButton(onClick = {
                                 controller.exportPng().onFailure {
-                                    Toast.makeText(applicationContext, it.message ?: "Export failed", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(
+                                        applicationContext,
+                                        it.message ?: "Export failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             }) { Text("PNG") }
+                            OutlinedButton(onClick = {
+                                controller.beginTouchstoneExport(twoPort = false)
+                                exportS1pLauncher.launch(
+                                    SafTouchstoneExporter.suggestedFileName(twoPort = false)
+                                )
+                            }) { Text("S1P") }
+                            OutlinedButton(onClick = {
+                                controller.beginTouchstoneExport(twoPort = true)
+                                exportS2pLauncher.launch(
+                                    SafTouchstoneExporter.suggestedFileName(twoPort = true)
+                                )
+                            }) { Text("S2P") }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Text("Live")
-                                Switch(checked = uiState.liveRefresh, onCheckedChange = controller::toggleLiveRefresh)
+                                Switch(
+                                    checked = uiState.liveRefresh,
+                                    onCheckedChange = controller::toggleLiveRefresh
+                                )
                                 Text("Touch")
-                                Switch(checked = uiState.touchEnabled, onCheckedChange = controller::setTouchEnabled)
+                                Switch(
+                                    checked = uiState.touchEnabled,
+                                    onCheckedChange = controller::setTouchEnabled
+                                )
                             }
                             Text("(${uiState.hoverX}, ${uiState.hoverY})")
                         }
