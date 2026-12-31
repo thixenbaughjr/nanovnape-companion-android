@@ -342,7 +342,6 @@ class NanoVnaSessionController(
                 syncBitmapDimensions(model.width, model.height)
                 framebufferBitmap.setPixels(pixels, 0, model.width, 0, 0, model.width, model.height)
                 updateState { copy(frameSeq = frameSeq + 1L) }
-                updateState { copy(frameSeq = frameSeq + 1L) }
                 if (modelChanged) {
                     log("Detected display model ${model.name} (${model.width}x${model.height})")
                 }
