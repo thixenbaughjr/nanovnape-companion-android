@@ -331,7 +331,7 @@ class NanoVnaSessionController(
             val remaining = data.copyOfRange(frameBytes, data.size)
             val resyncOffset = protocolEngine.findResyncOffset(remaining)
             data = if (resyncOffset != null && resyncOffset > 0) {
-                protocolEngine.resyncCount += 1
+                protocolEngine.recordResync()
                 remaining.copyOfRange(resyncOffset, remaining.size)
             } else {
                 remaining

@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.nanovnape.companion.export.SafTouchstoneExporter
-import com.nanovnape.companion.export.SweepData
 import com.nanovnape.companion.serial.AndroidUsbSerialPortProvider
 import com.nanovnape.companion.serial.UsbPermissionCoordinator
 import com.nanovnape.companion.ui.MirrorViewport
@@ -62,11 +61,12 @@ class MainActivity : ComponentActivity() {
                                 Toast.makeText(applicationContext, "No live sweep captured yet", Toast.LENGTH_SHORT).show()
                             } else {
                                 controller.exportPendingTouchstone(uri, sweep).onFailure {
-                                Toast.makeText(
-                                    applicationContext,
-                                    it.message ?: "S1P export failed",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                    Toast.makeText(
+                                        applicationContext,
+                                        it.message ?: "S1P export failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
                         }
                     }
@@ -80,11 +80,12 @@ class MainActivity : ComponentActivity() {
                                 Toast.makeText(applicationContext, "No live sweep captured yet", Toast.LENGTH_SHORT).show()
                             } else {
                                 controller.exportPendingTouchstone(uri, sweep).onFailure {
-                                Toast.makeText(
-                                    applicationContext,
-                                    it.message ?: "S2P export failed",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                    Toast.makeText(
+                                        applicationContext,
+                                        it.message ?: "S2P export failed",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
                             }
                         }
                     }

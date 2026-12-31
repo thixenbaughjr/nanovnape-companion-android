@@ -53,7 +53,11 @@ object NanoVnaSweepParser {
             .lines()
             .filterNot { line ->
                 val trimmed = line.trim()
-                trimmed.isEmpty() || trimmed.startsWith("ch>") || trimmed.endsWith("ch>")
+                trimmed.isEmpty() ||
+                    trimmed.startsWith("ch>") ||
+                    trimmed.endsWith("ch>") ||
+                    trimmed.startsWith("data ") ||
+                    trimmed.equals("frequencies", ignoreCase = true)
             }
             .joinToString("\n")
         return numberTokenRegex.findAll(cleaned)

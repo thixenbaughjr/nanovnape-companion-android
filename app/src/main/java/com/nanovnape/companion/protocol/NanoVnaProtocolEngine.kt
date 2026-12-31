@@ -54,6 +54,10 @@ class NanoVnaProtocolEngine(
     var resyncCount: Int = 0
         private set
 
+    internal fun recordResync() {
+        resyncCount++
+    }
+
     fun ensureModel(newModel: DisplayModel): Boolean {
         if (newModel == model && framebufferArgb.size == newModel.pixelCount) return false
         model = newModel
