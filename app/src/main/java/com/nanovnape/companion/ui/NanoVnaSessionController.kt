@@ -10,14 +10,27 @@ import com.nanovnape.companion.export.PngExporter
 import com.nanovnape.companion.export.SafTouchstoneExporter
 import com.nanovnape.companion.export.SweepData
 import com.nanovnape.companion.export.TouchstoneExporter
+import com.nanovnape.companion.protocol.DisplayModel
+import com.nanovnape.companion.protocol.NanoVnaProtocolEngine
 import com.nanovnape.companion.serial.ConnectionState
 import com.nanovnape.companion.serial.NanoVnaSerialController
 import com.nanovnape.companion.serial.SerialPortProvider
 import com.nanovnape.companion.serial.UsbSerialDeviceInfo
 import com.nanovnape.companion.touch.TouchPacer
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 data class SessionUiState(
     val connectionState: ConnectionState = ConnectionState.NOT_CONNECTED,
@@ -41,9 +54,20 @@ class NanoVnaSessionController(
     private val _uiState = MutableStateFlow(SessionUiState())
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
 
-    val framebufferBitmap: Bitmap = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).apply {
+    private val readerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var readerJob: Job? = null
+    private val protocolEngine = NanoVnaProtocolEngine()
+    private val rxBuffer = ByteArrayOutputStream(DisplayModel.H4.byteCount * 2)
+
+    @Volatile
+    var framebufferBitmap: Bitmap = Bitmap.createBitmap(
+        DisplayModel.H.width,
+        DisplayModel.H.height,
+        Bitmap.Config.ARGB_8888
+    ).apply {
         eraseColor(Color.BLACK)
     }
+        private set
 
     private val serial = NanoVnaSerialController(
         provider = provider,
@@ -85,8 +109,11 @@ class NanoVnaSessionController(
                 statusMessage = if (ok) "Connected to ${target.deviceName}" else "Connect failed"
             )
         }
-        if (ok && _uiState.value.liveRefresh) {
-            serial.enableLiveRefresh()
+        if (ok) {
+            startReaderLoop()
+            if (_uiState.value.liveRefresh) {
+                serial.enableLiveRefresh()
+            }
         }
     }
 
@@ -101,13 +128,20 @@ class NanoVnaSessionController(
     }
 
     fun onUsbDetached() {
+        stopReaderLoop()
         serial.handleUnexpectedUnplug()
         updateState { copy(liveRefresh = false, statusMessage = "USB device detached") }
     }
 
     fun disconnect() {
+        stopReaderLoop()
         serial.disconnect()
         updateState { copy(liveRefresh = false, statusMessage = "Disconnected") }
+    }
+
+    fun release() {
+        disconnect()
+        readerScope.cancel()
     }
 
     fun toggleLiveRefresh(enabled: Boolean) {
@@ -146,9 +180,10 @@ class NanoVnaSessionController(
     }
 
     fun exportPng(): Result<Uri> = runCatching {
-        val pixels = IntArray(framebufferBitmap.width * framebufferBitmap.height)
-        framebufferBitmap.getPixels(pixels, 0, framebufferBitmap.width, 0, 0, framebufferBitmap.width, framebufferBitmap.height)
-        val uri = PngExporter.saveToPictures(context, pixels, framebufferBitmap.width, framebufferBitmap.height)
+        val bmp = framebufferBitmap
+        val pixels = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val uri = PngExporter.saveToPictures(context, pixels, bmp.width, bmp.height)
         log("Saved PNG: $uri")
         updateState { copy(statusMessage = "PNG exported") }
         uri
@@ -182,6 +217,93 @@ class NanoVnaSessionController(
         updateState { copy(statusMessage = "Touchstone export failed") }
     }.also {
         pendingTouchstoneTwoPort = null
+    }
+
+    private fun startReaderLoop() {
+        if (readerJob?.isActive == true) return
+        rxBuffer.reset()
+        readerJob = readerScope.launch {
+            val chunk = ByteArray(4096)
+            while (isActive && serial.isSessionOpen()) {
+                val state = _uiState.value.connectionState
+                if (state == ConnectionState.READING_SWEEP) {
+                    yield()
+                    continue
+                }
+                if (state != ConnectionState.CONNECTED && state != ConnectionState.LOADING_SCREEN) {
+                    break
+                }
+
+                val readCount = try {
+                    serial.readChunk(chunk, timeoutMs = 50)
+                } catch (ex: IOException) {
+                    withContext(Dispatchers.Main) {
+                        log("Serial read error: ${ex.message}")
+                        onUsbDetached()
+                    }
+                    break
+                }
+
+                if (readCount <= 0) {
+                    yield()
+                    continue
+                }
+
+                rxBuffer.write(chunk, 0, readCount)
+                drainCaptureFrames()
+            }
+        }
+    }
+
+    private fun stopReaderLoop() {
+        readerJob?.cancel()
+        readerJob = null
+        rxBuffer.reset()
+    }
+
+    private suspend fun drainCaptureFrames() {
+        var data = rxBuffer.toByteArray()
+        val hBytes = DisplayModel.H.byteCount
+        val h4Bytes = DisplayModel.H4.byteCount
+
+        while (data.size >= hBytes) {
+            val detected = if (data.size >= h4Bytes) DisplayModel.H4 else DisplayModel.H
+            val frameBytes = detected.byteCount
+            val modelChanged = protocolEngine.ensureModel(detected)
+            val model = protocolEngine.applyCaptureFrame(data, offset = 0)
+
+            val remaining = data.copyOfRange(frameBytes, data.size)
+            val resyncOffset = protocolEngine.findResyncOffset(remaining)
+            data = if (resyncOffset != null && resyncOffset > 0) {
+                protocolEngine.resyncCount += 1
+                remaining.copyOfRange(resyncOffset, remaining.size)
+            } else {
+                remaining
+            }
+
+            val pixels = protocolEngine.framebufferArgb.copyOf()
+            withContext(Dispatchers.Main) {
+                syncBitmapDimensions(model.width, model.height)
+                framebufferBitmap.setPixels(pixels, 0, model.width, 0, 0, model.width, model.height)
+                if (modelChanged) {
+                    log("Detected display model ${model.name} (${model.width}x${model.height})")
+                }
+            }
+        }
+
+        rxBuffer.reset()
+        if (data.isNotEmpty()) {
+            rxBuffer.write(data)
+        }
+    }
+
+    private fun syncBitmapDimensions(width: Int, height: Int) {
+        val current = framebufferBitmap
+        if (current.width != width || current.height != height) {
+            val replacement = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            framebufferBitmap = replacement
+            current.recycle()
+        }
     }
 
     private fun canSendTouch(st: SessionUiState): Boolean =
