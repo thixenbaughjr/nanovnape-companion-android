@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- NanoVNA-H / H4 USB CDC-ACM (FR-01) -->
+    <usb-device vendor-id="1155" product-id="22336" />
+</resources>
